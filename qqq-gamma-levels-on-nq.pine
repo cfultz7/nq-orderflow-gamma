@@ -1,0 +1,118 @@
+//@version=6
+// QQQ Gamma Levels on NQ v4 (with history)
+// Dealer-gamma levels for QQQ, converted to NQ/MNQ prices with the NQ/QQQ ratio from
+// QQQ's prior regular-session close, locked for the day. Each day's levels take effect at
+// 8:00 ET, when they're published, and are drawn only for the time they were live,
+// so the chart shows what the levels actually were in real time, not today's levels
+// painted over the past. A scheduled task appends one addDay() line every weekday.
+indicator("QQQ Gamma Levels on NQ", overlay = true, max_lines_count = 50, max_labels_count = 50)
+
+var array<int>   H_T    = array.new<int>()
+var array<float> H_CALL = array.new<float>()
+var array<float> H_PUT  = array.new<float>()
+var array<float> H_FLIP = array.new<float>()
+var array<float> H_MP   = array.new<float>()
+
+addDay(int y, int m, int d, float c, float p, float f, float mp) =>
+    H_T.push(timestamp("America/New_York", y, m, d, 8, 0))
+    H_CALL.push(c)
+    H_PUT.push(p)
+    H_FLIP.push(f)
+    H_MP.push(mp)
+
+// ===== AUTO LEVELS (do not edit by hand) =====
+if barstate.isfirst
+    addDay(2026, 12, 11, 680.0, 620.0, 638.34, 645.0)
+    addDay(2026, 12, 14, 650.0, 640.0, 643.32, 644.0)
+    addDay(2026, 12, 15, 650.0, 630.0, 638.67, 639.0)
+    addDay(2026, 12, 16, 650.0, 630.0, 635.88, 633.0)
+    addDay(2026, 12, 17, 660.0, 650.0, 650.2, 638.0)
+    addDay(2026, 12, 18, 670.0, 660.0, 0.0, 651.0)
+AUTO_EXTRA = "600"
+// ===== END AUTO LEVELS =====
+
+useAuto  = input.bool(true, "Use auto-updated levels (turn off to type your own)")
+callIn   = input.float(0.0, "Manual QQQ call wall (0 = off)", group = "Manual levels")
+putIn    = input.float(0.0, "Manual QQQ put wall (0 = off)", group = "Manual levels")
+flipIn   = input.float(0.0, "Manual QQQ gamma flip (0 = off)", group = "Manual levels")
+mpIn     = input.float(0.0, "Manual QQQ max pain (0 = off)", group = "Manual levels")
+extraIn  = input.string("", "Manual extra QQQ levels, comma-separated", group = "Manual levels")
+qqqSym   = input.symbol("BATS:QQQ", "ETF to convert from")
+useRatio = input.bool(true, "Convert with chart/QQQ ratio (off if charting QQQ)")
+showTag  = input.bool(true, "Show 'levels as of' tag")
+
+grpS    = "Style"
+callCol = input.color(#00E5FF, "Call wall", group = grpS)
+putCol  = input.color(#FF2E88, "Put wall", group = grpS)
+flipCol = input.color(#FFD23F, "Gamma flip", group = grpS)
+mpCol   = input.color(#B388FF, "Max pain", group = grpS)
+xCol    = input.color(#8A8F98, "Extra levels", group = grpS)
+
+// NQ/QQQ ratio, updated only during QQQ's regular session.
+qqq   = request.security(qqqSym, timeframe.period, close)
+inRth = not na(time(timeframe.period, "0930-1600", "America/New_York"))
+var float heldRatio = na
+if inRth and not na(qqq) and qqq > 0
+    heldRatio := close / qqq
+liveRatio = na(heldRatio) ? close / qqq : heldRatio
+
+// Which day's levels were live on this bar.
+var int idx = -1
+int prevIdx = idx
+while idx + 1 < H_T.size() and H_T.get(idx + 1) <= time
+    idx += 1
+bool newDay = idx != prevIdx
+
+// Lock each day's conversion ratio when its levels go live (last regular-session
+// ratio, i.e. the prior close), so each day draws as one flat line.
+var float dayRatio = na
+if newDay or na(dayRatio)
+    dayRatio := liveRatio
+ratio = useRatio ? dayRatio : 1.0
+
+f_lvl(array<float> arr, float manual) =>
+    float q = useAuto ? (idx >= 0 ? arr.get(idx) : na) : manual
+    q > 0 and not na(ratio) ? q * ratio : na
+
+// Break the line on the bar where levels change so days don't connect.
+cP = newDay ? na : f_lvl(H_CALL, callIn)
+pP = newDay ? na : f_lvl(H_PUT, putIn)
+fP = newDay ? na : f_lvl(H_FLIP, flipIn)
+mP = newDay ? na : f_lvl(H_MP, mpIn)
+
+plot(cP, "Call wall glow", color.new(callCol, 85), 6, plot.style_linebr, display = display.pane)
+plot(cP, "Call wall", callCol, 2, plot.style_linebr)
+plot(pP, "Put wall glow", color.new(putCol, 85), 6, plot.style_linebr, display = display.pane)
+plot(pP, "Put wall", putCol, 2, plot.style_linebr)
+plot(fP, "Gamma flip", flipCol, 2, plot.style_linebr)
+plot(mP, "Max pain", mpCol, 1, plot.style_linebr)
+
+// Price tags and extra levels for the current day only.
+var array<line>  xLines = array.new<line>()
+var array<label> tags   = array.new<label>()
+var table tag = table.new(position.bottom_right, 1, 1)
+
+f_tag(float p, string name, color c) =>
+    if not na(p)
+        tags.push(label.new(bar_index + 4, p, name + "  " + str.tostring(p, format.mintick), style = label.style_label_left, color = color.new(c, 20), textcolor = color.black, size = size.small))
+
+if barstate.islast
+    for l in xLines
+        l.delete()
+    for lb in tags
+        lb.delete()
+    xLines.clear()
+    tags.clear()
+    f_tag(f_lvl(H_CALL, callIn), "CALL WALL", callCol)
+    f_tag(f_lvl(H_PUT, putIn), "PUT WALL", putCol)
+    f_tag(f_lvl(H_FLIP, flipIn), "GAMMA FLIP", flipCol)
+    f_tag(f_lvl(H_MP, mpIn), "MAX PAIN", mpCol)
+    for s in str.split(useAuto ? AUTO_EXTRA : extraIn, ",")
+        float v = str.tonumber(str.replace_all(s, " ", ""))
+        if not na(v) and not na(ratio)
+            float p = v * ratio
+            xLines.push(line.new(bar_index - 1, p, bar_index, p, extend = extend.right, color = xCol, width = 1, style = line.style_dotted))
+            f_tag(p, "LEVEL", xCol)
+    if showTag
+        string asOf = idx >= 0 ? str.format_time(H_T.get(idx), "yyyy-MM-dd", "America/New_York") : "n/a"
+        tag.cell(0, 0, "QQQ gamma · " + (useAuto ? "auto, as of " + asOf : "manual"), text_color = color.new(color.white, 30), text_size = size.small, bgcolor = color.new(color.black, 60))

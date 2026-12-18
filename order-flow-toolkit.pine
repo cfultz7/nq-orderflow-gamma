@@ -1,0 +1,126 @@
+//@version=6
+// Order Flow Toolkit v3: Stacked Imbalance Tracker + Big Volume Bursts
+// Built by Chantry Fultz with Claude to replace the DeepCharts tools I used most
+// (Deep Imbalance Tracker and Deep Trades) on TradingView.
+//
+// 1) Stacked imbalances: reads TradingView's native footprint (real buy/sell volume
+//    per price row) and marks runs of 3+ consecutive imbalanced rows as zones.
+//    Zones extend right until price trades back through them. Overlapping zones merge.
+// 2) Big volume bursts: Pine can't see individual trades, so this marks the biggest
+//    1-second interval in a bar, only when it's several times normal volume.
+//    It's a burst of trading, not one print. Hover a bubble for the details.
+// Requires TradingView Premium or higher (footprint + seconds data).
+indicator("Order Flow Toolkit", overlay = true, max_boxes_count = 200, max_labels_count = 200)
+
+grpI          = "Stacked imbalances"
+ticksPerRow   = input.int(4, "Ticks per row", minval = 1, group = grpI)
+imbPct        = input.int(300, "Imbalance threshold %", minval = 100, group = grpI)
+minStack      = input.int(3, "Min imbalanced rows in a stack", minval = 2, group = grpI)
+maxZones      = input.int(12, "Max zones on chart", minval = 2, maxval = 100, group = grpI)
+keepMitigated = input.bool(false, "Keep zones after price trades through", group = grpI)
+
+grpB     = "Big volume bursts"
+showBig  = input.bool(true, "Show big volume bursts", group = grpB)
+ltf      = input.timeframe("1S", "Burst interval", group = grpB)
+burstMul = input.float(6.0, "Times normal volume to count as a burst", minval = 1, step = 0.5, group = grpB)
+minAbs   = input.int(100, "Min contracts in the interval", minval = 1, group = grpB)
+maxBubs  = input.int(40, "Max bubbles on chart", minval = 5, maxval = 200, group = grpB)
+
+grpS    = "Style"
+buyCol  = input.color(#00E5FF, "Buyers", group = grpS)
+sellCol = input.color(#FF2E88, "Sellers", group = grpS)
+
+type Zone
+    box   bx
+    float top
+    float bot
+    bool  isBuy
+    bool  active
+
+var array<Zone>  zones = array.new<Zone>()
+var array<label> bubs  = array.new<label>()
+
+overlapsActive(float bot, float top, bool isBuy) =>
+    bool found = false
+    for z in zones
+        if z.active and z.isBuy == isBuy and bot <= z.top and top >= z.bot
+            found := true
+    found
+
+addZone(float bot, float top, bool isBuy) =>
+    if not overlapsActive(bot, top, isBuy)
+        color c = isBuy ? buyCol : sellCol
+        box b = box.new(bar_index, top, bar_index + 1, bot, border_color = color.new(c, 35), border_width = 1, bgcolor = color.new(c, 82), extend = extend.right)
+        zones.push(Zone.new(b, top, bot, isBuy, true))
+        if zones.size() > maxZones
+            Zone old = zones.shift()
+            old.bx.delete()
+
+// 1) Retire zones price has traded through (buy stacks from below, sell stacks from above).
+if zones.size() > 0
+    for i = zones.size() - 1 to 0
+        Zone z = zones.get(i)
+        if z.active
+            bool hit = z.isBuy ? low < z.bot : high > z.top
+            if hit
+                if keepMitigated
+                    z.bx.set_extend(extend.none)
+                    z.bx.set_right(bar_index)
+                    z.bx.set_bgcolor(color.new(color.gray, 90))
+                    z.bx.set_border_color(color.new(color.gray, 70))
+                    z.active := false
+                else
+                    z.bx.delete()
+                    zones.remove(i)
+
+// 2) New stacked imbalances in this bar's footprint.
+fp = request.footprint(ticksPerRow, 70, imbPct)
+if not na(fp)
+    array<volume_row> rows = footprint.rows(fp)
+    int   n       = rows.size()
+    int   buyRun  = 0
+    float buyBot  = na
+    float buyTop  = na
+    int   sellRun = 0
+    float sellBot = na
+    float sellTop = na
+    for [i, r] in rows
+        bool isLast = i == n - 1
+        bool bImb   = r.has_buy_imbalance()
+        bool sImb   = r.has_sell_imbalance()
+        if bImb
+            if buyRun == 0
+                buyBot := r.down_price()
+            buyRun += 1
+            buyTop := r.up_price()
+        if (not bImb or isLast) and buyRun > 0
+            if buyRun >= minStack
+                addZone(buyBot, buyTop, true)
+            buyRun := 0
+        if sImb
+            if sellRun == 0
+                sellBot := r.down_price()
+            sellRun += 1
+            sellTop := r.up_price()
+        if (not sImb or isLast) and sellRun > 0
+            if sellRun >= minStack
+                addZone(sellBot, sellTop, false)
+            sellRun := 0
+
+// 3) Big volume bursts: at most one per bar, scaled to this market's normal volume.
+array<float> secVol   = request.security_lower_tf(syminfo.tickerid, ltf, volume)
+array<float> secClose = request.security_lower_tf(syminfo.tickerid, ltf, close)
+array<float> secOpen  = request.security_lower_tf(syminfo.tickerid, ltf, open)
+float perInterval = secVol.size() > 0 ? volume / secVol.size() : na
+float normalVol   = ta.sma(perInterval, 100)
+if showBig and secVol.size() > 0 and not na(normalVol[1])
+    int   maxIdx = secVol.indexof(secVol.max())
+    float v      = secVol.get(maxIdx)
+    float ratio  = v / normalVol[1]
+    if v >= minAbs and ratio >= burstMul
+        bool   up = secClose.get(maxIdx) >= secOpen.get(maxIdx)
+        color  c  = up ? buyCol : sellCol
+        string sz = ratio >= burstMul * 3 ? size.normal : ratio >= burstMul * 1.5 ? size.small : size.tiny
+        bubs.push(label.new(bar_index, secClose.get(maxIdx), "", style = label.style_circle, color = color.new(c, 45), size = sz, tooltip = str.tostring(v, "#") + " contracts in one " + ltf + " interval, " + str.tostring(ratio, "#.#") + "x normal" + (up ? ", price rose" : ", price fell")))
+        if bubs.size() > maxBubs
+            bubs.shift().delete()
