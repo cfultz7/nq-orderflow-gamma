@@ -9,7 +9,7 @@ Two TradingView indicators I use to trade MNQ/NQ futures. I built them with Clau
 | File | What it does |
 |---|---|
 | `order-flow-toolkit.pine` | Stacked imbalance zones + big volume bursts |
-| `qqq-gamma-levels-on-nq.pine` | QQQ dealer-gamma levels (call wall, put wall, gamma flip, max pain) converted onto the NQ/MNQ chart, updated automatically every weekday before the open, with each past day showing the levels that were actually live that day |
+| `qqq-gamma-levels-on-nq.pine` | QQQ dealer-gamma levels (call wall, put wall, gamma flip, max pain) converted onto the NQ/MNQ chart, updated automatically every weekday before the open, with each past day showing the levels that were actually live that day. Also draws same-day (0DTE) call wall, put wall and gamma flip, plus a one-day expected-move band |
 
 ## How it works
 
@@ -19,13 +19,20 @@ Two TradingView indicators I use to trade MNQ/NQ futures. I built them with Clau
 
 **Gamma levels (a model).** Dealer gamma is estimated from options open interest, which only updates once a day, so the levels are fixed for the session. They're computed on QQQ and converted to NQ prices with the NQ/QQQ ratio at QQQ's prior close, locked for the day, so each day draws as one flat line. Each day's levels start at 8:00 ET, when they're published. A scheduled job pulls the levels every weekday morning and appends that day to the history in the script, so the chart shows what the levels were in real time instead of today's levels painted over the past. Treat the lines as zones, not exact ticks.
 
+**0DTE levels (a model).** The call wall, put wall and gamma flip again, but using only the QQQ options that expire that same day. They go live at 8:00 ET, convert to NQ prices with the same locked ratio, and only show for the day they were logged for. You can turn them off in the settings.
+
+**Expected move (a model).** A shaded band showing how far QQQ might move in one day: QQQ prior close × front-expiry ATM implied vol × √(1/252), added to and subtracted from the prior close, then converted to NQ prices. The band is calculated before the open and logged with the 0DTE levels. The script draws it but doesn't calculate it. You can turn it off too.
+
 ## What's real and what isn't
 
 - Imbalance zones: measured from real footprint data.
 - Bubbles: a proxy for large trades, not individual prints.
 - Gamma levels: a model that assumes how dealers are positioned. QQQ is also a proxy for NQ.
+- 0DTE levels: also a model. The levels and the implied vol come from a free modeled data feed (OptionWhales).
+- Expected move: a 1-sigma model estimate. In theory price stays inside it on about 68% of days.
 - Bubbles only show on recent history, since TradingView keeps limited 1-second data.
 - The level history starts Dec 11, 2026. One week of levels lining up with price is a story, not evidence. I'm logging every day to see how often price actually reacts at them.
+- The 0DTE and expected-move history starts Dec 21, 2026.
 
 ## Setup
 

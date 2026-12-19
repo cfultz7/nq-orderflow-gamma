@@ -1,10 +1,14 @@
 //@version=6
-// QQQ Gamma Levels on NQ v4 (with history)
+// QQQ Gamma Levels on NQ v5 (with history, 0DTE levels and expected move)
 // Dealer-gamma levels for QQQ, converted to NQ/MNQ prices with the NQ/QQQ ratio from
 // QQQ's prior regular-session close, locked for the day. Each day's levels take effect at
 // 8:00 ET, when they're published, and are drawn only for the time they were live,
 // so the chart shows what the levels actually were in real time, not today's levels
-// painted over the past. A scheduled task appends one addDay() line every weekday.
+// painted over the past. A scheduled task appends one addDay() and one addZ() line
+// every weekday.
+//
+// addZ() holds same-day (0DTE) gamma levels and the one-day expected move, computed as
+// QQQ prior close x front-expiry ATM implied vol x sqrt(1/252), centered on the prior close.
 indicator("QQQ Gamma Levels on NQ", overlay = true, max_lines_count = 50, max_labels_count = 50)
 
 var array<int>   H_T    = array.new<int>()
@@ -13,12 +17,27 @@ var array<float> H_PUT  = array.new<float>()
 var array<float> H_FLIP = array.new<float>()
 var array<float> H_MP   = array.new<float>()
 
+var array<int>   Z_T    = array.new<int>()
+var array<float> Z_CALL = array.new<float>()
+var array<float> Z_PUT  = array.new<float>()
+var array<float> Z_FLIP = array.new<float>()
+var array<float> Z_EMLO = array.new<float>()
+var array<float> Z_EMHI = array.new<float>()
+
 addDay(int y, int m, int d, float c, float p, float f, float mp) =>
     H_T.push(timestamp("America/New_York", y, m, d, 8, 0))
     H_CALL.push(c)
     H_PUT.push(p)
     H_FLIP.push(f)
     H_MP.push(mp)
+
+addZ(int y, int m, int d, float zc, float zp, float zf, float emLo, float emHi) =>
+    Z_T.push(timestamp("America/New_York", y, m, d, 8, 0))
+    Z_CALL.push(zc)
+    Z_PUT.push(zp)
+    Z_FLIP.push(zf)
+    Z_EMLO.push(emLo)
+    Z_EMHI.push(emHi)
 
 // ===== AUTO LEVELS (do not edit by hand) =====
 if barstate.isfirst
@@ -39,14 +58,20 @@ mpIn     = input.float(0.0, "Manual QQQ max pain (0 = off)", group = "Manual lev
 extraIn  = input.string("", "Manual extra QQQ levels, comma-separated", group = "Manual levels")
 qqqSym   = input.symbol("BATS:QQQ", "ETF to convert from")
 useRatio = input.bool(true, "Convert with chart/QQQ ratio (off if charting QQQ)")
+showZ    = input.bool(true, "Show 0DTE levels")
+showEM   = input.bool(true, "Show expected move")
 showTag  = input.bool(true, "Show 'levels as of' tag")
 
-grpS    = "Style"
-callCol = input.color(#00E5FF, "Call wall", group = grpS)
-putCol  = input.color(#FF2E88, "Put wall", group = grpS)
-flipCol = input.color(#FFD23F, "Gamma flip", group = grpS)
-mpCol   = input.color(#B388FF, "Max pain", group = grpS)
-xCol    = input.color(#8A8F98, "Extra levels", group = grpS)
+grpS     = "Style"
+callCol  = input.color(#00E5FF, "Call wall", group = grpS)
+putCol   = input.color(#FF2E88, "Put wall", group = grpS)
+flipCol  = input.color(#FFD23F, "Gamma flip", group = grpS)
+mpCol    = input.color(#B388FF, "Max pain", group = grpS)
+xCol     = input.color(#8A8F98, "Extra levels", group = grpS)
+zCallCol = input.color(#7FF5FF, "0DTE call wall", group = grpS)
+zPutCol  = input.color(#FF8FC0, "0DTE put wall", group = grpS)
+zFlipCol = input.color(#FFE88A, "0DTE gamma flip", group = grpS)
+emCol    = input.color(#8A8F98, "Expected move", group = grpS)
 
 // NQ/QQQ ratio, updated only during QQQ's regular session.
 qqq   = request.security(qqqSym, timeframe.period, close)
@@ -63,15 +88,27 @@ while idx + 1 < H_T.size() and H_T.get(idx + 1) <= time
     idx += 1
 bool newDay = idx != prevIdx
 
+var int zIdx = -1
+int prevZ = zIdx
+while zIdx + 1 < Z_T.size() and Z_T.get(zIdx + 1) <= time
+    zIdx += 1
+bool newZ = zIdx != prevZ
+
 // Lock each day's conversion ratio when its levels go live (last regular-session
 // ratio, i.e. the prior close), so each day draws as one flat line.
 var float dayRatio = na
-if newDay or na(dayRatio)
+if newDay or newZ or na(dayRatio)
     dayRatio := liveRatio
 ratio = useRatio ? dayRatio : 1.0
 
 f_lvl(array<float> arr, float manual) =>
     float q = useAuto ? (idx >= 0 ? arr.get(idx) : na) : manual
+    q > 0 and not na(ratio) ? q * ratio : na
+
+// 0DTE levels and expected move only apply to the day they were logged for.
+f_z(array<float> arr) =>
+    bool sameDay = zIdx >= 0 and time - Z_T.get(zIdx) < 86400000
+    float q = useAuto and sameDay ? arr.get(zIdx) : na
     q > 0 and not na(ratio) ? q * ratio : na
 
 // Break the line on the bar where levels change so days don't connect.
@@ -80,12 +117,25 @@ pP = newDay ? na : f_lvl(H_PUT, putIn)
 fP = newDay ? na : f_lvl(H_FLIP, flipIn)
 mP = newDay ? na : f_lvl(H_MP, mpIn)
 
+zc = newZ or not showZ ? na : f_z(Z_CALL)
+zp = newZ or not showZ ? na : f_z(Z_PUT)
+zf = newZ or not showZ ? na : f_z(Z_FLIP)
+eL = newZ or not showEM ? na : f_z(Z_EMLO)
+eH = newZ or not showEM ? na : f_z(Z_EMHI)
+
 plot(cP, "Call wall glow", color.new(callCol, 85), 6, plot.style_linebr, display = display.pane)
 plot(cP, "Call wall", callCol, 2, plot.style_linebr)
 plot(pP, "Put wall glow", color.new(putCol, 85), 6, plot.style_linebr, display = display.pane)
 plot(pP, "Put wall", putCol, 2, plot.style_linebr)
 plot(fP, "Gamma flip", flipCol, 2, plot.style_linebr)
 plot(mP, "Max pain", mpCol, 1, plot.style_linebr)
+
+plot(zc, "0DTE call wall", zCallCol, 1, plot.style_linebr)
+plot(zp, "0DTE put wall", zPutCol, 1, plot.style_linebr)
+plot(zf, "0DTE gamma flip", zFlipCol, 1, plot.style_linebr)
+emHiP = plot(eH, "Expected move high", color.new(emCol, 40), 1, plot.style_linebr)
+emLoP = plot(eL, "Expected move low", color.new(emCol, 40), 1, plot.style_linebr)
+fill(emHiP, emLoP, color.new(emCol, 93), "Expected move band")
 
 // Price tags and extra levels for the current day only.
 var array<line>  xLines = array.new<line>()
@@ -107,6 +157,13 @@ if barstate.islast
     f_tag(f_lvl(H_PUT, putIn), "PUT WALL", putCol)
     f_tag(f_lvl(H_FLIP, flipIn), "GAMMA FLIP", flipCol)
     f_tag(f_lvl(H_MP, mpIn), "MAX PAIN", mpCol)
+    if showZ
+        f_tag(f_z(Z_CALL), "0DTE CALL", zCallCol)
+        f_tag(f_z(Z_PUT), "0DTE PUT", zPutCol)
+        f_tag(f_z(Z_FLIP), "0DTE FLIP", zFlipCol)
+    if showEM
+        f_tag(f_z(Z_EMHI), "EM HIGH", emCol)
+        f_tag(f_z(Z_EMLO), "EM LOW", emCol)
     for s in str.split(useAuto ? AUTO_EXTRA : extraIn, ",")
         float v = str.tonumber(str.replace_all(s, " ", ""))
         if not na(v) and not na(ratio)
