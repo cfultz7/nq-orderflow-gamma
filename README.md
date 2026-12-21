@@ -13,7 +13,7 @@ Two TradingView indicators I use to trade MNQ/NQ futures. I built them with Clau
 
 ## How it works
 
-**Stacked imbalances (real data).** TradingView's footprint gives the actual buy and sell volume traded at each price inside a bar. The script looks for 3+ price rows in a row where one side traded at least 3x the other, draws that as a zone, and keeps it on the chart until price trades back through it. Overlapping zones merge so the chart stays readable.
+**Stacked imbalances (real data).** TradingView's footprint gives the actual buy and sell volume traded at each price inside a bar. The script looks for 3+ price rows in a row where one side traded at least 3x the other, draws that as a zone, and keeps it on the chart until a candle closes through it (wicks don't count), then grays it out so you can see where it failed. Overlapping zones merge so the chart stays readable.
 
 **Big volume bursts (approximation).** Pine Script can't see individual trades, so this isn't a true "big trades" tool. It looks at 1-second bars inside each candle and marks the single biggest second, but only if it traded at least 6x the normal volume for that market. Bubble size scales with how unusual it was. Hover for the contract count.
 

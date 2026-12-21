@@ -1,11 +1,13 @@
 //@version=6
-// Order Flow Toolkit v3: Stacked Imbalance Tracker + Big Volume Bursts
+// Order Flow Toolkit v3.1: Stacked Imbalance Tracker + Big Volume Bursts
 // Built by Chantry Fultz with Claude to replace the DeepCharts tools I used most
 // (Deep Imbalance Tracker and Deep Trades) on TradingView.
 //
 // 1) Stacked imbalances: reads TradingView's native footprint (real buy/sell volume
 //    per price row) and marks runs of 3+ consecutive imbalanced rows as zones.
-//    Zones extend right until price trades back through them. Overlapping zones merge.
+//    Zones extend right until a bar CLOSES through them by more than the break buffer.
+//    Broken zones turn gray (or are deleted if "Keep broken zones" is off).
+//    Overlapping zones on the same side merge.
 // 2) Big volume bursts: Pine can't see individual trades, so this marks the biggest
 //    1-second interval in a bar, only when it's several times normal volume.
 //    It's a burst of trading, not one print. Hover a bubble for the details.
@@ -17,7 +19,8 @@ ticksPerRow   = input.int(4, "Ticks per row", minval = 1, group = grpI)
 imbPct        = input.int(300, "Imbalance threshold %", minval = 100, group = grpI)
 minStack      = input.int(3, "Min imbalanced rows in a stack", minval = 2, group = grpI)
 maxZones      = input.int(12, "Max zones on chart", minval = 2, maxval = 100, group = grpI)
-keepMitigated = input.bool(false, "Keep zones after price trades through", group = grpI)
+breakTicks    = input.int(2, "Break buffer (ticks past zone, on close)", minval = 0, group = grpI)
+keepMitigated = input.bool(true, "Keep broken zones (grayed out)", group = grpI)
 
 grpB     = "Big volume bursts"
 showBig  = input.bool(true, "Show big volume bursts", group = grpB)
@@ -56,12 +59,14 @@ addZone(float bot, float top, bool isBuy) =>
             Zone old = zones.shift()
             old.bx.delete()
 
-// 1) Retire zones price has traded through (buy stacks from below, sell stacks from above).
-if zones.size() > 0
+// 1) Retire zones only when a CLOSED bar closes through them by more than the buffer.
+//    Wicks through a zone no longer count as a break.
+float buf = breakTicks * syminfo.mintick
+if barstate.isconfirmed and zones.size() > 0
     for i = zones.size() - 1 to 0
         Zone z = zones.get(i)
         if z.active
-            bool hit = z.isBuy ? low < z.bot : high > z.top
+            bool hit = z.isBuy ? close < z.bot - buf : close > z.top + buf
             if hit
                 if keepMitigated
                     z.bx.set_extend(extend.none)
@@ -124,3 +129,4 @@ if showBig and secVol.size() > 0 and not na(normalVol[1])
         bubs.push(label.new(bar_index, secClose.get(maxIdx), "", style = label.style_circle, color = color.new(c, 45), size = sz, tooltip = str.tostring(v, "#") + " contracts in one " + ltf + " interval, " + str.tostring(ratio, "#.#") + "x normal" + (up ? ", price rose" : ", price fell")))
         if bubs.size() > maxBubs
             bubs.shift().delete()
+

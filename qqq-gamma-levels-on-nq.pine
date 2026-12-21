@@ -47,7 +47,9 @@ if barstate.isfirst
     addDay(2026, 12, 16, 650.0, 630.0, 635.88, 633.0)
     addDay(2026, 12, 17, 660.0, 650.0, 650.2, 638.0)
     addDay(2026, 12, 18, 670.0, 660.0, 0.0, 651.0)
-AUTO_EXTRA = "600"
+    addDay(2026, 12, 21, 685.0, 675.0, 684.41, 675.0)
+    addZ(2026, 12, 21, 680.0, 675.0, 684.46, 671.4, 683.56)
+AUTO_EXTRA = "680,650"
 // ===== END AUTO LEVELS =====
 
 useAuto  = input.bool(true, "Use auto-updated levels (turn off to type your own)")
@@ -173,3 +175,4 @@ if barstate.islast
     if showTag
         string asOf = idx >= 0 ? str.format_time(H_T.get(idx), "yyyy-MM-dd", "America/New_York") : "n/a"
         tag.cell(0, 0, "QQQ gamma · " + (useAuto ? "auto, as of " + asOf : "manual"), text_color = color.new(color.white, 30), text_size = size.small, bgcolor = color.new(color.black, 60))
+
